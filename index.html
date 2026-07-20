@@ -1,0 +1,419 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <title>Decentralized Voting System</title>
+    <script src="https://cdn.jsdelivr.net/npm/ethers@5.5.3/dist/ethers.umd.min.js" defer></script>
+    <script src="https://cdn.jsdelivr.net/npm/@metamask/detect-provider@1.2.0/dist/detect-provider.min.js"
+        defer></script>
+    <script src="https://cdn.jsdelivr.net/npm/alpinejs@3.8.1/dist/cdn.min.js" defer></script>
+</head>
+
+<body>
+
+    <script>
+        window.abi = {
+            'Voting': [
+                {
+                    "inputs": [
+                        {
+                            "internalType": "string",
+                            "name": "name",
+                            "type": "string"
+                        }
+                    ],
+                    "name": "addCandidate",
+                    "outputs": [],
+                    "stateMutability": "nonpayable",
+                    "type": "function"
+                },
+                {
+                    "inputs": [],
+                    "name": "endVote",
+                    "outputs": [],
+                    "stateMutability": "nonpayable",
+                    "type": "function"
+                },
+                {
+                    "inputs": [],
+                    "name": "resetVoting",
+                    "outputs": [],
+                    "stateMutability": "nonpayable",
+                    "type": "function"
+                },
+                {
+                    "inputs": [],
+                    "name": "startVote",
+                    "outputs": [],
+                    "stateMutability": "nonpayable",
+                    "type": "function"
+                },
+                {
+                    "inputs": [
+                        {
+                            "internalType": "string[]",
+                            "name": "candidateNames",
+                            "type": "string[]"
+                        }
+                    ],
+                    "stateMutability": "nonpayable",
+                    "type": "constructor"
+                },
+                {
+                    "inputs": [
+                        {
+                            "internalType": "string",
+                            "name": "candidate",
+                            "type": "string"
+                        }
+                    ],
+                    "name": "voteForCandidate",
+                    "outputs": [],
+                    "stateMutability": "nonpayable",
+                    "type": "function"
+                },
+                {
+                    "inputs": [],
+                    "name": "candidateCount",
+                    "outputs": [
+                        {
+                            "internalType": "uint256",
+                            "name": "",
+                            "type": "uint256"
+                        }
+                    ],
+                    "stateMutability": "view",
+                    "type": "function"
+                },
+                {
+                    "inputs": [
+                        {
+                            "internalType": "uint256",
+                            "name": "",
+                            "type": "uint256"
+                        }
+                    ],
+                    "name": "candidateList",
+                    "outputs": [
+                        {
+                            "internalType": "string",
+                            "name": "",
+                            "type": "string"
+                        }
+                    ],
+                    "stateMutability": "view",
+                    "type": "function"
+                },
+                {
+                    "inputs": [],
+                    "name": "officialAddress",
+                    "outputs": [
+                        {
+                            "internalType": "address",
+                            "name": "",
+                            "type": "address"
+                        }
+                    ],
+                    "stateMutability": "view",
+                    "type": "function"
+                },
+                {
+                    "inputs": [],
+                    "name": "state",
+                    "outputs": [
+                        {
+                            "internalType": "enum Voting.State",
+                            "name": "",
+                            "type": "uint8"
+                        }
+                    ],
+                    "stateMutability": "view",
+                    "type": "function"
+                },
+                {
+                    "inputs": [
+                        {
+                            "internalType": "string",
+                            "name": "candidate",
+                            "type": "string"
+                        }
+                    ],
+                    "name": "totalVotesFor",
+                    "outputs": [
+                        {
+                            "internalType": "uint256",
+                            "name": "",
+                            "type": "uint256"
+                        }
+                    ],
+                    "stateMutability": "view",
+                    "type": "function"
+                },
+                {
+                    "inputs": [
+                        {
+                            "internalType": "uint256",
+                            "name": "",
+                            "type": "uint256"
+                        }
+                    ],
+                    "name": "voters",
+                    "outputs": [
+                        {
+                            "internalType": "address",
+                            "name": "",
+                            "type": "address"
+                        }
+                    ],
+                    "stateMutability": "view",
+                    "type": "function"
+                }
+            ]
+        }
+    </script>
+
+    <div x-data="{
+    isConnected: false,
+    ethereum: null,
+    account: '',
+    contractAddress: '0x16FdBB24C0a97d14333FFA1C6C2F55453989ccb8', 
+    adminAddress: '0x03adcc2bfbe88b0f6b5cd6216221f1ec45e22f48', 
+    
+    votingState: null,  
+    candidates: [],
+    newCandidateName: '',
+    selectedCandidate: '', 
+    voteResults: {},
+
+    async init () {
+        this.ethereum = await detectEthereumProvider()
+        window.provider = new ethers.providers.Web3Provider(this.ethereum)
+        
+        const detectAccount = async () => {
+            try {
+                await ethereum.request({
+                    method: 'wallet_switchEthereumChain',
+                    params: [{ chainId: '0xAA36A7' }]
+                });
+            } catch (error) {
+                console.log('Network switch failed:', error)
+            }
+            
+            const accounts = await ethereum.request({ method: 'eth_accounts' })
+            if (accounts.length === 0) {
+                this.isConnected = false
+                return
+            }
+            this.account = accounts[0]
+            this.isConnected = true
+            
+            await this.getVotingInfo();
+        }
+        
+        detectAccount()
+        this.ethereum.on('accountsChanged', async () => { detectAccount() })
+        
+        setInterval(() => {
+            if (this.isConnected) { this.getVotingInfo() }
+        }, 4000)
+    },
+    
+    async connect () {
+        await this.ethereum.request({ method: 'eth_requestAccounts' })
+    },
+    
+    async getVotingInfo() {
+        try {
+            const contract = new ethers.Contract(this.contractAddress, window.abi.Voting, window.provider);
+            const state = await contract.state();
+            this.votingState = parseInt(state);
+
+            // ดึงรายชื่อผู้สมัครจาก Smart Contract
+            const count = await contract.candidateCount();
+            let list = [];
+            for(let i = 0; i < count; i++) {
+                let name = await contract.candidateList(i);
+                list.push(name);
+            }
+            this.candidates = list;
+
+            // ถ้าปิดโหวตแล้ว ให้ดึงผลคะแนนมาแสดง
+            if (this.votingState === 2) {
+                let results = {};
+                for (let name of this.candidates) {
+                    let votes = await contract.totalVotesFor(name);
+                    results[name] = votes.toString();
+                }
+                this.voteResults = results;
+            }
+        } catch (error) {
+            console.error('Error fetching voting info:', error);
+        }
+    },
+
+    async addCandidate() {
+        if (!this.newCandidateName.trim()) return alert('กรุณากรอกชื่อผู้สมัคร');
+        try {
+            const contract = new ethers.Contract(this.contractAddress, window.abi.Voting, window.provider.getSigner());
+            const tx = await contract.addCandidate(this.newCandidateName);
+            await tx.wait();
+            alert('เพิ่มผู้สมัครสำเร็จ!');
+            this.newCandidateName = '';
+            await this.getVotingInfo();
+        } catch (error) {
+            alert('เกิดข้อผิดพลาด: ' + (error.reason || error.message));
+        }
+    },
+    
+    async vote() {
+        if (!this.selectedCandidate) return alert('กรุณาเลือกผู้สมัครก่อนกดโหวต');
+        try {
+            const contract = new ethers.Contract(this.contractAddress, window.abi.Voting, window.provider.getSigner());
+            const tx = await contract.voteForCandidate(this.selectedCandidate);
+            await tx.wait();
+            alert('ลงคะแนนเสียงสำเร็จ!');
+        } catch (error) {
+            alert('เกิดข้อผิดพลาดในการโหวต: ' + (error.reason || error.message));
+        }
+    },
+    
+    async startVote() {
+        try {
+            const contract = new ethers.Contract(this.contractAddress, window.abi.Voting, window.provider.getSigner());
+            const tx = await contract.startVote();
+            await tx.wait(); 
+            alert('เปิดระบบลงคะแนนเสียงเรียบร้อยแล้ว!');
+            await this.getVotingInfo(); 
+        } catch (error) {
+            alert('เกิดข้อผิดพลาด: ' + (error.reason || error.message));
+        }
+    },
+    
+    async endVote() {
+        try {
+            const contract = new ethers.Contract(this.contractAddress, window.abi.Voting, window.provider.getSigner());
+            const tx = await contract.endVote();
+            await tx.wait(); 
+            alert('ปิดหีบลงคะแนนเรียบร้อยแล้ว!');
+            await this.getVotingInfo(); 
+        } catch (error) {
+            alert('เกิดข้อผิดพลาด: ' + (error.reason || error.message));
+        }
+    },
+
+    async resetVoting() {
+        if (!confirm('คุณต้องการรีเซ็ตระบบเพื่อเริ่มต้นการเลือกตั้งรอบใหม่ใช่หรือไม่?')) return;
+        try {
+            const contract = new ethers.Contract(this.contractAddress, window.abi.Voting, window.provider.getSigner());
+            const tx = await contract.resetVoting();
+            await tx.wait(); 
+            alert('รีเซ็ตระบบเรียบร้อย พร้อมสำหรับการเลือกตั้งรอบใหม่!');
+            await this.getVotingInfo(); 
+        } catch (error) {
+            alert('เกิดข้อผิดพลาด: ' + (error.reason || error.message));
+        }
+    }
+}">
+
+        <button x-show="!isConnected" @click="connect" style="padding: 10px 20px; font-size: 16px;">Connect
+            Wallet</button>
+
+        <div x-show="isConnected" style="margin-bottom: 20px;">
+            <p><strong>Account:</strong> <span x-text="account"></span></p>
+            <p><strong>Contract:</strong> <span x-text="contractAddress"></span></p>
+            <p><strong>สถานะระบบเลือกตั้ง:</strong>
+                <span
+                    x-text="votingState === 0 ? 'รอเพิ่มผู้สมัคร / รอเปิดหีบ (Created)' : (votingState === 1 ? 'กำลังเปิดให้โหวต (Voting)' : 'ปิดหีบแล้ว (Ended)')"></span>
+            </p>
+
+            <hr>
+
+            <!-- แสดงรายชื่อผู้สมัครปัจจุบัน -->
+            <div>
+                <h3>📋 รายชื่อผู้สมัครในรอบนี้</h3>
+                <template x-if="candidates.length === 0">
+                    <p style="color: #888;">ยังไม่มีรายชื่อผู้สมัคร (รอ Admin เพิ่มรายชื่อ)</p>
+                </template>
+                <ul>
+                    <template x-for="name in candidates">
+                        <li x-text="name" style="font-size: 16px;"></li>
+                    </template>
+                </ul>
+            </div>
+
+            <!-- ส่วนการลงคะแนนเสียง (เมื่อเปิดโหวตอยู่) -->
+            <div x-show="votingState === 1"
+                style="margin-top: 20px; padding: 15px; background: #eef6ff; border-radius: 8px;">
+                <h3>🗳️ เลือกผู้สมัครที่ท่านต้องการลงคะแนน</h3>
+                <template x-for="candidate in candidates">
+                    <div style="margin: 8px 0;">
+                        <label style="font-size: 18px; cursor: pointer;">
+                            <input type="radio" name="candidate" :value="candidate" x-model="selectedCandidate">
+                            <span x-text="candidate"></span>
+                        </label>
+                    </div>
+                </template>
+                <button @click="vote()"
+                    style="margin-top: 15px; padding: 10px 25px; background-color: #007bff; color: white; border: none; border-radius: 5px; cursor: pointer; font-size: 16px;">
+                    ส่งคะแนนเสียง (Vote)
+                </button>
+            </div>
+
+            <!-- ส่วนแสดงผลการเลือกตั้ง (เมื่อปิดโหวตแล้ว) -->
+            <div x-show="votingState === 2"
+                style="margin-top: 20px; padding: 15px; background: #e2f0d9; border-radius: 8px;">
+                <h3>📊 สรุปผลการลงคะแนนเสียง</h3>
+                <ul>
+                    <template x-for="(votes, name) in voteResults">
+                        <li style="font-size: 18px; margin: 5px 0;">
+                            <strong x-text="name"></strong> : <span x-text="votes"></span> คะแนน
+                        </li>
+                    </template>
+                </ul>
+            </div>
+        </div>
+
+        <!-- แผงควบคุมสำหรับ Admin -->
+        <div x-show="isConnected && account.toLowerCase() === adminAddress.toLowerCase()"
+            style="margin-top: 30px; padding: 15px; border: 2px dashed #dc3545; border-radius: 8px; background-color: #fff5f5;">
+
+            <h3 style="color: #dc3545; margin-top: 0;">🛠️ แผงควบคุมสำหรับผู้ดูแลระบบ (Admin Panel)</h3>
+
+            <!-- ส่วนเพิ่มรายชื่อผู้สมัคร (เพิ่มได้เฉพาะช่วงยังไม่เปิดโหวต) -->
+            <div x-show="votingState === 0" style="margin-bottom: 15px;">
+                <h4>➕ เพิ่มผู้สมัครก่อนเริ่มโหวต</h4>
+                <input type="text" x-model="newCandidateName" placeholder="พิมพ์ชื่อผู้สมัครที่นี่..."
+                    style="padding: 8px; width: 250px;">
+                <button @click="addCandidate()"
+                    style="padding: 8px 15px; background-color: #17a2b8; color: white; border: none; border-radius: 4px; cursor: pointer;">
+                    เพิ่มผู้สมัคร
+                </button>
+            </div>
+
+            <div style="display: flex; gap: 10px; margin-top: 15px;">
+                <!-- ปุ่มเปิดโหวต -->
+                <button @click="startVote()" :disabled="votingState !== 0 || candidates.length === 0"
+                    style="padding: 10px 20px; background-color: #28a745; color: white; border: none; border-radius: 5px; cursor: pointer; font-weight: bold;">
+                    เปิดระบบโหวต (Start Vote)
+                </button>
+
+                <!-- ปุ่มปิดโหวต -->
+                <button @click="endVote()" :disabled="votingState !== 1"
+                    style="padding: 10px 20px; background-color: #dc3545; color: white; border: none; border-radius: 5px; cursor: pointer; font-weight: bold;">
+                    ปิดหีบลงคะแนน (End Vote)
+                </button>
+
+                <!-- ปุ่มรีเซ็ตระบบเพื่อเริ่มรอบใหม่ -->
+                <button @click="resetVoting()" :disabled="votingState !== 2"
+                    style="padding: 10px 20px; background-color: #ffc107; color: black; border: none; border-radius: 5px; cursor: pointer; font-weight: bold;">
+                    🔄 เริ่มโหวตรอบใหม่ (Reset)
+                </button>
+            </div>
+        </div>
+
+    </div>
+
+</body>
+
+</html>
